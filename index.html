@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Finanzas & Proyectos</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root { --primary: #2563eb; --bg: #f8fafc; --card: #ffffff; --text: #1e293b; }
+    body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 16px; }
+    .container { max-width: 480px; margin: auto; }
+    .card { background: var(--card); padding: 16px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); margin-bottom: 16px; }
+    h2 { margin-top: 0; font-size: 1.2rem; }
+    select, input, button { width: 100%; padding: 10px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #cbd5e1; box-sizing: border-box; font-size: 1rem; }
+    button { background: var(--primary); color: white; border: none; font-weight: bold; cursor: pointer; }
+    button:disabled { background: #94a3b8; }
+    .row { display: flex; gap: 8px; }
+    .balance { font-size: 1.5rem; font-weight: bold; text-align: center; margin: 10px 0; }
+    .chart-box { position: relative; height: 220px; width: 100%; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <!-- Selector de Proyecto / Usuario -->
+  <div class="card">
+    <label><strong>Proyecto / Perfil Activo:</strong></label>
+    <div class="row">
+      <select id="proyectoSelect" onchange="actualizarVista()"></select>
+      <button type="button" onclick="nuevoProyecto()" style="width: 45px;">+</button>
+    </div>
+    <div class="balance" id="balanceTotal">Balance: $0.00</div>
+    <div class="chart-box">
+      <canvas id="graficoTorta"></canvas>
+    </div>
+  </div>
+
+  <!-- Formulario de Registro -->
+  <div class="card">
+    <h2>Registrar Movimiento</h2>
+    <form id="financeForm">
+      <div class="row">
+        <select id="tipo" required>
+          <option value="Egreso">Egreso (-)</option>
+          <option value="Ingreso">Ingreso (+)</option>
+        </select>
+        <input type="number" id="monto" step="0.01" placeholder="Monto" required>
+      </div>
+      <input type="text" id="categoria" placeholder="Categoría (Ej: Ventas, Comida, Insumos)" required>
+      <input type="text" id="descripcion" placeholder="Descripción breve">
+      <button type="submit" id="btnGuardar">Guardar en Tiempo Real</button>
+    </form>
+  </div>
+</div>
+
+<script>
+  const API_URL = "https://script.google.com/macros/s/AKfycbw5-ntYQ14fhIJW5ISL7we65xuRB4qX_UzTHy42JHnLGcT-U2Zn4clWA08nhTozwom0JQ/exec";
+  let movimientos = [];
+  let chartInstance = null;
+  let proyectos = JSON.parse(localStorage.getItem("proyectos")) || ["Finanzas Personales"];
+
+  function cargarProyectos() {
+    const select = document.getElementById("proyectoSelect");
+    select.innerHTML = proyectos.map(p => `<option value="${p}">${p}</option>`).join("");
+  }
+
+  function nuevoProyecto() {
+    const nombre = prompt("Nombre del nuevo proyecto o emprendimiento:");
+    if (nombre && !proyectos.includes(nombre.trim())) {
+      proyectos.push(nombre.trim());
+      localStorage.setItem("proyectos", JSON.stringify(proyectos));
+      cargarProyectos();
+      document.getElementById("proyectoSelect").value = nombre.trim();
+      actualizarVista();
+    }
+  }
+
+  async function obtenerDatos() {
+    try {
+      const res = await fetch(API_URL);
+      movimientos = await res.json();
+      movimientos.forEach(m => {
+        if (m.Proyecto && !proyectos.includes(m.Proyecto)) {
+          proyectos.push(m.Proyecto);
+        }
+      });
+      localStorage.setItem("proyectos", JSON.stringify(proyectos));
+      cargarProyectos();
+      actualizarVista();
+    } catch (err) {
+      console.error("Error cargando datos:", err);
+    }
+  }
+
+  function actualizarVista() {
+    const proyectoActual = document.getElementById("proyectoSelect").value;
+    const filtrados = movimientos.filter(m => m.Proyecto === proyectoActual);
+
+    let ingresos = 0, egresos = 0;
+    filtrados.forEach(m => {
+      if (m.Tipo === "Ingreso") ingresos += Number(m.Monto);
+      if (m.Tipo === "Egreso") egresos += Number(m.Monto);
+    });
+
+    const balance = ingresos - egresos;
+    const balanceEl = document.getElementById("balanceTotal");
+    balanceEl.innerText = `Balance: $${balance.toFixed(2)}`;
+    balanceEl.style.color = balance >= 0 ? "#16a34a" : "#dc2626";
+
+    renderizarGrafico(ingresos, egresos);
+  }
+
+  function renderizarGrafico(ingresos, egresos) {
+    const ctx = document.getElementById("graficoTorta").getContext("2d");
+    if (chartInstance) chartInstance.destroy();
+
+    chartInstance = new Chart(ctx, {
+      type: "doughnut",
+      data: {
+        labels: ["Ingresos", "Egresos"],
+        datasets: [{
+          data: [ingresos, egresos],
+          backgroundColor: ["#22c55e", "#ef4444"]
+        }]
+      },
+      options: { responsive: true, maintainAspectRatio: false }
+    });
+  }
+
+  document.getElementById("financeForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("btnGuardar");
+    btn.disabled = true;
+    btn.innerText = "Sincronizando...";
+
+    const payload = {
+      proyecto: document.getElementById("proyectoSelect").value,
+      tipo: document.getElementById("tipo").value,
+      categoria: document.getElementById("categoria").value,
+      descripcion: document.getElementById("descripcion").value,
+      monto: document.getElementById("monto").value
+    };
+
+    await fetch(API_URL, {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+
+    document.getElementById("financeForm").reset();
+    btn.disabled = false;
+    btn.innerText = "Guardar en Tiempo Real";
+    obtenerDatos();
+  });
+
+  cargarProyectos();
+  obtenerDatos();
+</script>
+</body>
+</html>
